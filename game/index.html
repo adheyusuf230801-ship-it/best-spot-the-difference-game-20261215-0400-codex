@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Twinlight Harbor - Spot the Difference</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --panel-bg: #1e293b;
+            --text: #f8fafc;
+            --accent: #38bdf8;
+            --correct: #4ade80;
+            --wrong: #f87171;
+            --ui-font: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            background: var(--bg);
+            color: var(--text);
+            font-family: var(--ui-font);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            user-select: none;
+        }
+        #game-container {
+            position: relative;
+            display: flex;
+            gap: 10px;
+            padding: 10px;
+            background: var(--panel-bg);
+            border-radius: 8px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+        }
+        canvas {
+            background: #000;
+            border: 2px solid #334155;
+            cursor: crosshair;
+            image-rendering: pixelated;
+        }
+        #hud {
+            width: 100%;
+            max-width: 1024px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 20px;
+            font-weight: bold;
+            font-size: 1.2rem;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+        }
+        .stat { display: flex; flex-direction: column; align-items: center; }
+        .stat-label { font-size: 0.8rem; opacity: 0.8; text-transform: uppercase; }
+        #screens {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            z-index: 100;
+        }
+        .screen {
+            background: rgba(15, 23, 42, 0.9);
+            padding: 40px;
+            border-radius: 12px;
+            text-align: center;
+            border: 2px solid var(--accent);
+            pointer-events: auto;
+            display: none;
+        }
+        .screen.active { display: block; }
+        h1 { margin: 0 0 20px; font-size: 3rem; color: var(--accent); }
+        button {
+            background: var(--accent);
+            color: var(--bg);
+            border: none;
+            padding: 12px 24px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: transform 0.1s;
+        }
+        button:active { transform: scale(0.95); }
+        #magnifier {
+            position: absolute;
+            width: 150px;
+            height: 150px;
+            border: 3px solid white;
+            border-radius: 50%;
+            pointer-events: none;
+            display: none;
+            overflow: hidden;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            z-index: 50;
+        }
+        #magnifier-canvas { background: black; }
+        .shake { animation: shake 0.3s cubic-bezier(.36,.07,.19,.97) both; }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+        #flash {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(248, 113, 113, 0.3);
+            display: none;
+            pointer-events: none;
+            z-index: 200;
+        }
+        #hints { position: absolute; bottom: 20px; right: 20px; }
+        .hint-btn {
+            background: #f59e0b;
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(245, 158, 11, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+        }
+    </style>
+</head>
+<body>
+    <div id="hud">
+        <div class="stat"><span class="stat-label">Scene</span><span id="scene-name">Harbor</span></div>
+        <div class="stat"><span class="stat-label">Found</span><span id="diff-counter">0 / 8</span></div>
+        <div class="stat"><span class="stat-label">Score</span><span id="score">0</span></div>
+        <div class="stat"><span class="stat-label">Time</span><span id="timer">00:00</span></div>
+        <div class="stat"><span class="stat-label">Streak</span><span id="streak">0x</span></div>
+    </div>
+    <div id="game-container">
+        <canvas id="canvas-left" width="500" height="600"></canvas>
+        <canvas id="canvas-right" width="500" height="600"></canvas>
+        <div id="magnifier"><canvas id="magnifier-canvas" width="150" height="150"></canvas></div>
+        <div id="flash"></div>
+        <div id="screens">
+            <div id="screen-title" class="screen active">
+                <h1>Twinlight Harbor</h1>
+                <p>Find the differences in 4 hand-crafted scenes.</p>
+                <p>Use Mouse or Arrows + Enter to play.</p>
+                <button onclick="game.start()">Start Game</button>
+            </div>
+            <div id="screen-win" class="screen">
+                <h1>Scene Complete!</h1>
+                <p id="win-stats"></p>
+                <button onclick="game.nextScene()">Next Scene</button>
+            </div>
+            <div id="screen-finish" class="screen">
+                <h1>Campaign Complete!</h1>
+                <p>You found all differences in Twinlight Harbor.</p>
+                <p id="total-stats"></p>
+                <button onclick="location.reload()">Play Again</button>
+            </div>
+            <div id="screen-pause" class="screen">
+                <h1>Paused</h1>
+                <button onclick="game.togglePause()">Resume</button>
+            </div>
+        </div>
+    </div>
+    <div style="margin-top: 10px; font-size: 0.9rem; opacity: 0.7;">
+        [H] Hint | [M] Magnifier | [P] Pause | [1-4] Scenes | [Arrows + Enter] Keyboard Controls
+    </div>
+
+    <script>
+        const CONFIG = {
+            width: 500,
+            height: 600,
+            scenes: 4,
+            diffPerScene: 8,
+            hitRadius: 25,
+            magnifyPower: 2.5
+        };
+
+        class SeededRandom {
+            constructor(seed = 12345) { this.seed = seed; }
+            next() {
+                this.seed = (this.seed * 9301 + 49297) % 233280;
+                return this.seed / 233280;
+            }
+            range(min, max) { return min + this.next() * (max - min); }
+            choice(arr) { return arr[Math.floor(this.next() * arr.length)]; }
+        }
+
+        const audio = new (window.AudioContext || window.webkitAudioContext)();
+        function playSound(freq, type, duration) {
+            const osc = audio.createOscillator();
+            const gain = audio.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audio.currentTime);
+            gain.gain.setValueAtTime(0.1, audio.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audio.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audio.destination);
+            osc.start();
+            osc.stop(audio.currentTime + duration);
+        }
+
+        const Utils = {
+            dist: (x1, y1, x2, y2) => Math.hypot(x1 - x2, y1 - y2),
+            lerp: (a, b, t) => a + (b - a) * t,
+            hexToRgb: (hex) => {
+                const r = parseInt(hex.slice(1, 3), 16);
+                const g = parseInt(hex.slice(3, 5), 16);
+                const b = parseInt(hex.slice(5, 7), 16);
+                return {r, g, b};
+            },
+            rgbToHex: (r, g, b) => `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`
+        };
+
+        const SceneRenderer = {
+            drawSky: (ctx, color1, color2) => {
+                const grad = ctx.createLinearGradient(0, 0, 0, CONFIG.height);
+                grad.addColorStop(0, color1);
+                grad.addColorStop(1, color2);
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
+            },
+            drawHarbor: (ctx, rng, isRight, diffs, found) => {
+                SceneRenderer.drawSky(ctx, '#0f172a', '#334155');
+                // Water
+                ctx.fillStyle = '#1e293b';
+                ctx.fillRect(0, 450, 500, 150);
+                for(let i=0; i<20; i++) {
+                    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+                    ctx.beginPath();
+                    const y = 460 + i * 7;
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(500, y);
+                    ctx.stroke();
+                }
+
+                const items = [
+                    { x: 100, y: 480, type: 'boat' },
+                    { x: 350, y: 520, type: 'boat' },
+                    { x: 50, y: 100, type: 'cloud' },
+                    { x: 400, y: 150, type: 'cloud' },
+                    { x: 200, y: 400, type: 'lighthouse' },
+                    { x: 50, y: 450, type: 'post' },
+                    { x: 450, y: 450, type: 'post' },
+                    { x: 150, y: 200, type: 'star' },
+                    { x: 450, y: 50, type: 'star' },
+                    { x: 300, y: 80, type: 'star' }
+                ];
+
+                items.forEach((it, idx) => {
+                    let {x, y} = it;
+                    let color = '#facc15';
+                    let size = 1;
+                    let active = true;
+
+                    if (isRight) {
+                        const d = diffs[idx % diffs.length];
+                        if (d.id === idx) {
+                            if (d.type === 'missing' && !found.has(d.id)) active = false;
+                            if (d.type === 'recolored') color = d.newColor;
+                            if (d.type === 'moved') { x += d.dx; y += d.dy; }
+                            if (d.type === 'resized') size = d.scale;
+                        }
+                    }
+
+                    if (!active) return;
+                    ctx.save();
+                    ctx.translate(x, y);
+                    ctx.scale(size, size);
+                    ctx.fillStyle = color;
+                    if (it.type === 'boat') {
+                        ctx.fillStyle = '#475569';
+                        ctx.beginPath(); ctx.moveTo(-40, 0); ctx.lineTo(40, 0); ctx.lineTo(30, 20); ctx.lineTo(-30, 20); ctx.fill();
+                        ctx.fillStyle = color;
+                        ctx.beginPath(); ctx.arc(0, -10, 5, 0, Math.PI*2); ctx.fill();
+                    } else if (it.type === 'lighthouse') {
+                        ctx.fillStyle = '#94a3b8';
+                        ctx.fillRect(-15, -100, 30, 100);
+                        ctx.fillStyle = '#ef4444'; ctx.fillRect(-15, -100, 30, 20); ctx.fillRect(-15, -60, 30, 20);
+                        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, -110, 10, 0, Math.PI*2); ctx.fill();
+                    } else if (it.type === 'cloud') {
+                        ctx.fillStyle = 'rgba(255,255,255,0.1)';
+                        ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI*2); ctx.arc(20, 0, 15, 0, Math.PI*2); ctx.arc(-20, 0, 15, 0, Math.PI*2); ctx.fill();
+                    } else if (it.type === 'post') {
+                        ctx.fillStyle = '#334155'; ctx.fillRect(-5, 0, 10, 150);
+                        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 10, 6, 0, Math.PI*2); ctx.fill();
+                    } else if (it.type === 'star') {
+                        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, 2, 0, Math.PI*2); ctx.fill();
+                    }
+                    ctx.restore();
+                });
+            },
+            drawGreenhouse: (ctx, rng, isRight, diffs, found) => {
+                SceneRenderer.drawSky(ctx, '#064e3b', '#065f46');
+                // Glass structure
+                ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+                ctx.lineWidth = 3;
+                for(let i=0; i<6; i++) {
+                    ctx.strokeRect(50 + i*70, 50, 60, 500);
+                    ctx.beginPath(); ctx.moveTo(50, 150 + i*80); ctx.lineTo(450, 150 + i*80); ctx.stroke();
+                }
+
+                const items = [
+                    { x: 100, y: 400, type: 'plant' },
+                    { x: 250, y: 450, type: 'plant' },
+                    { x: 400, y: 420, type: 'plant' },
+                    { x: 150, y: 150, type: 'pot' },
+                    { x: 350, y: 150, type: 'pot' },
+                    { x: 250, y: 250, type: 'butterfly' },
+                    { x: 100, y: 100, type: 'leaf' },
+                    { x: 400, y: 100, type: 'leaf' },
+                    { x: 250, y: 550, type: 'bench' },
+                    { x: 50, y: 50, type: 'vent' }
+                ];
+
+                items.forEach((it, idx) => {
+                    let {x, y} = it;
+                    let color = '#10b981';
+                    let size = 1;
+                    let active = true;
+
+                    if (isRight) {
+                        const d = diffs[idx % diffs.length];
+                        if (d.id === idx) {
+                            if (d.type === 'missing' && !found.has(d.id)) active = false;
+                            if (d.type === 'recolored') color = d.newColor;
+                            if (d.type === 'moved') { x += d.dx; y += d.dy; }
+                            if (d.type === 'resized') size = d.scale;
+                        }
+                    }
+
+                    if (!active) return;
+                    ctx.save();
+                    ctx.translate(x, y);
+                    ctx.scale(size, size);
+                    if (it.type === 'plant') {
+                        ctx.fillStyle = color;
+                        for(let i=0; i<5; i++) {
+                            ctx.rotate(Math.PI/2.5);
+                            ctx.beginPath(); ctx.ellipse(0, -30, 15, 40, 0, 0, Math.PI*2); ctx.fill();
+                        }
+                    } else if (it.type === 'pot') {
+                        ctx.fillStyle = '#b45309'; ctx.fillRect(-20, 0, 40, 40);
+                        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, -10, 10, 0, Math.PI*2); ctx.fill();
+                    } else if (it.type === 'butterfly') {
+                        ctx.fillStyle = color;
+                        ctx.beginPath(); ctx.ellipse(-10, 0, 15, 10, Math.PI/4, 0, Math.PI*2); ctx.fill();
+                        ctx.beginPath(); ctx.ellipse(10, 0, 15, 10, -Math.PI/4, 0, Math.PI*2); ctx.fill();
+                    } else if (it.type === 'leaf') {
+                        ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(0,0); ctx.quadraticCurveTo(20,-20,0,-40); ctx.quadraticCurveTo(-20,-20,0,0); ctx.fill();
+                    } else if (it.type === 'bench') {
+                        ctx.fillStyle = '#4b5563'; ctx.fillRect(-60, 0, 120, 10); ctx.fillRect(-50, 10, 10, 30); ctx.fillRect(40, 10, 10, 30);
+                    } else if (it.type === 'vent') {
+                        ctx.fillStyle = '#374151'; ctx.fillRect(-20, -10, 40, 20);
+                    }
+                    ctx.restore();
+                });
+            },
+            drawBakery: (ctx, rng, isRight, diffs, found) => {
+                SceneRenderer.drawSky(ctx, '#451a03', '#78350f');
+                // Gears in background
+                ctx.fillStyle = 'rgba(0,0,0,0.2)';
+                for(let i=0; i<5; i++) {
+                    ctx.save();
+                    ctx.translate(100 + i*80, 100 + (i%2)*50);
+                    ctx.beginPath(); ctx.arc(0, 0, 40, 0, Math.PI*2); ctx.fill();
+                    ctx.restore();
+                }
+
+                const items = [
+                    { x: 250, y: 400, type: 'oven' },
+                    { x: 100, y: 300, type: 'gear' },
+                    { x: 400, y: 300, type: 'gear' },
+                    { x: 150, y: 500, type: 'bread' },
+                    { x: 350, y: 500, type: 'bread' },
+                    { x: 250, y: 150, type: 'pipe' },
+                    { x: 100, y: 100, type: 'steam' },
+                    { x: 400, y: 100, type: 'steam' },
+                    { x: 250, y: 50, type: 'clock' },
+                    { x: 50, y: 500, type: 'sack' }
+                ];
+
+                items.forEach((it, idx) => {
+                    let {x, y} = it;
+                    let color = '#fbbf24';
+                    let size = 1;
+                    let active = true;
+
+                    if (isRight) {
+                        const d = diffs[idx % diffs.length];
+                        if (d.id === idx) {
+                            if (d.type === 'missing' && !found.has(d.id)) active = false;
+                            if (d.type === 'recolored') color = d.newColor;
+                            if (d.type === 'moved') { x += d.dx; y += d.dy; }
+                            if (d.type === 'resized') size = d.scale;
+                        }
+                    }
+
+                    if (!active) return;
+                    ctx.save();
+                    ctx.translate(x, y);
+                    ctx.scale(size, size);
+                    if (it.type === 'oven') {
+                        ctx.fillStyle = '#451a03'; ctx.fillRect(-80, -60, 160, 120);
+                        ctx.fillStyle = '#f97316'; ctx.fillRect(-60, -40, 120, 80);
+                        ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(-60, -40, 120, 20);
+                    } else if (it.type === 'gear') {
+                        ctx.fillStyle = '#92400e';
+                        ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI*2); ctx.fill();
+                        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI*2); ctx.fill();
+                        for(let i=0; i<8; i++) {
+                            ctx.rotate(Math.PI/4); ctx.fillRect(25, -5, 10, 10);
+                        }
+                    } else if (it.type === 'bread') {
+                        ctx.fillStyle = '#d97706'; ctx.beginPath(); ctx.ellipse(0, 0, 30, 15, 0, 0, Math.PI*2); ctx.fill();
+                        ctx.strokeStyle = '#b45309'; ctx.beginPath(); ctx.moveTo(-15, -5); ctx.lineTo(15, -5); ctx.stroke();
+                    } else if (it.type === 'pipe') {
+                        ctx.fillStyle = '#78350f'; ctx.fillRect(-10, -150, 20, 300);
+                        ctx.fillStyle = color; ctx.fillRect(-15, -10, 30, 20);
+                    } else if (it.type === 'steam') {
+                        ctx.fillStyle = 'rgba(255,255,255,0.2)';
+                        ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI*2); ctx.arc(10, -10, 10, 0, Math.PI*2); ctx.fill();
+                    } else if (it.type === 'clock') {
+                        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI*2); ctx.fill();
+                        ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(0,-20); ctx.moveTo(0,0); ctx.lineTo(15,0); ctx.stroke();
+                    } else if (it.type === 'sack') {
+                        ctx.fillStyle = '#a8a29e'; ctx.beginPath(); ctx.moveTo(-20, 30); ctx.lineTo(20, 30); ctx.lineTo(25, -10); ctx.lineTo(-25, -10); ctx.closePath(); ctx.fill();
+                    }
+                    ctx.restore();
+                });
+            },
+            drawObservatory: (ctx, rng, isRight, diffs, found) => {
+                SceneRenderer.drawSky(ctx, '#020617', '#1e1b4b');
+                // Mountains
+                ctx.fillStyle = '#1e293b';
+                ctx.beginPath(); ctx.moveTo(0, 400); ctx.lineTo(150, 200); ctx.lineTo(300, 400); ctx.fill();
+                ctx.beginPath(); ctx.moveTo(200, 400); ctx.lineTo(400, 150); ctx.lineTo(600, 400); ctx.fill();
+                ctx.fillStyle = '#fff';
+                ctx.beginPath(); ctx.moveTo(150, 200); ctx.lineTo(112, 250); ctx.lineTo(187, 250); ctx.fill();
+                ctx.beginPath(); ctx.moveTo(400, 150); ctx.lineTo(362, 200); ctx.lineTo(437, 200); ctx.fill();
+
+                const items = [
+                    { x: 250, y: 450, type: 'telescope' },
+                    { x: 100, y: 150, type: 'starchart' },
+                    { x: 400, y: 150, type: 'starchart' },
+                    { x: 100, y: 400, type: 'pedestal' },
+                    { x: 400, y: 400, type: 'pedestal' },
+                    { x: 250, y: 100, type: 'lens' },
+                    { x: 50, y: 500, type: 'globe' },
+                    { x: 450, y: 500, type: 'globe' },
+                    { x: 250, y: 550, type: 'railing' },
+                    { x: 250, y: 250, type: 'moon' }
+                ];
+
+                items.forEach((it, idx) => {
+                    let {x, y} = it;
+                    let color = '#94a3b8';
+                    let size = 1;
+                    let active = true;
+
+                    if (isRight) {
+                        const d = diffs[idx % diffs.length];
+                        if (d.id === idx) {
+                            if (d.type === 'missing' && !found.has(d.id)) active = false;
+                            if (d.type === 'recolored') color = d.newColor;
+                            if (d.type === 'moved') { x += d.dx; y += d.dy; }
+                            if (d.type === 'resized') size = d.scale;
+                        }
+                    }
+
+                    if (!active) return;
+                    ctx.save();
+                    ctx.translate(x, y);
+                    ctx.scale(size, size);
+                    if (it.type === 'telescope') {
+                        ctx.fillStyle = '#475569'; ctx.save(); ctx.rotate(-Math.PI/4); ctx.fillRect(-10, -80, 20, 160); ctx.restore();
+                        ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI*2); ctx.fill();
+                    } else if (it.type === 'starchart') {
+                        ctx.fillStyle = '#1e1b4b'; ctx.fillRect(-40, -50, 80, 100);
+                        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+                        for(let i=0; i<5; i++) { ctx.beginPath(); ctx.arc(Math.sin(i)*20, Math.cos(i)*20, 2, 0, Math.PI*2); ctx.stroke(); }
+                    } else if (it.type === 'pedestal') {
+                        ctx.fillStyle = '#334155'; ctx.fillRect(-20, 0, 40, 100);
+                        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI*2); ctx.fill();
+                    } else if (it.type === 'lens') {
+                        ctx.fillStyle = 'rgba(186, 230, 253, 0.5)'; ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI*2); ctx.fill();
+                        ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI*2); ctx.stroke();
+                    } else if (it.type === 'globe') {
+                        ctx.fillStyle = '#1e3a8a'; ctx.beginPath(); ctx.arc(0, 0, 25, 0, Math.PI*2); ctx.fill();
+                        ctx.strokeStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(0, 0, 30, -Math.PI, 0); ctx.stroke();
+                    } else if (it.type === 'railing') {
+                        ctx.fillStyle = '#1e293b'; ctx.fillRect(-250, 0, 500, 10);
+                        for(let i=-200; i<=200; i+=50) { ctx.fillRect(i, 10, 10, 40); }
+                    } else if (it.type === 'moon') {
+                        ctx.fillStyle = '#fef3c7'; ctx.beginPath(); ctx.arc(0, 0, 40, 0, Math.PI*2); ctx.fill();
+                        ctx.fillStyle = '#020617'; ctx.beginPath(); ctx.arc(20, -10, 35, 0, Math.PI*2); ctx.fill();
+                    }
+                    ctx.restore();
+                });
+            }
+        };
+
+        const SCENES = [
+            { name: "Lantern Harbor", render: SceneRenderer.drawHarbor },
+            { name: "Botanical Greenhouse", render: SceneRenderer.drawGreenhouse },
+            { name: "Clockwork Bakery", render: SceneRenderer.drawBakery },
+            { name: "Alpine Observatory", render: SceneRenderer.drawObservatory }
+        ];
+
+        class Game {
+            constructor() {
+                this.canvasL = document.getElementById('canvas-left');
+                this.canvasR = document.getElementById('canvas-right');
+                this.ctxL = this.canvasL.getContext('2d');
+                this.ctxR = this.canvasR.getContext('2d');
+                this.magCanvas = document.getElementById('magnifier-canvas');
+                this.magCtx = this.magCanvas.getContext('2d');
+                
+                this.sceneIdx = 0;
+                this.found = new Set();
+                this.diffs = [];
+                this.score = 0;
+                this.streak = 0;
+                this.startTime = 0;
+                this.elapsed = 0;
+                this.paused = false;
+                this.magActive = false;
+                this.lastHintTime = 0;
+                
+                this.mouse = { x: 0, y: 0, overL: false, overR: false };
+                this.crosshair = { x: CONFIG.width/2, y: CONFIG.height/2 };
+                
+                this.setupInputs();
+                this.handleParams();
+            }
+
+            handleParams() {
+                const params = new URLSearchParams(location.search);
+                this.seed = parseInt(params.get('seed')) || Math.floor(Math.random() * 1000000);
+                this.rng = new SeededRandom(this.seed);
+                this.shot = params.get('shot');
+                
+                if (this.shot === 'start') {
+                    this.diffs = this.generateDiffs();
+                    this.updateHUD();
+                    this.showScreen('title');
+                } else if (this.shot === 'play') {
+                    this.start();
+                    // Mark 3 differences
+                    for(let i=0; i<3; i++) this.found.add(i);
+                    this.updateHUD();
+                } else if (this.shot === 'end') {
+                    this.sceneIdx = 3;
+                    this.start();
+                    for(let i=0; i<CONFIG.diffPerScene; i++) this.found.add(i);
+                    this.winScene();
+                }
+                
+                if (this.shot) {
+                    this.render();
+                    window.__shotReady = true;
+                }
+            }
+
+            setupInputs() {
+                const handleMove = (e) => {
+                    const rectL = this.canvasL.getBoundingClientRect();
+                    const rectR = this.canvasR.getBoundingClientRect();
+                    this.mouse.overL = e.clientX >= rectL.left && e.clientX <= rectL.right && e.clientY >= rectL.top && e.clientY <= rectL.bottom;
+                    this.mouse.overR = e.clientX >= rectR.left && e.clientX <= rectR.right && e.clientY >= rectR.top && e.clientY <= rectR.bottom;
+                    
+                    if (this.mouse.overL) {
+                        this.mouse.x = e.clientX - rectL.left;
+                        this.mouse.y = e.clientY - rectL.top;
+                    } else if (this.mouse.overR) {
+                        this.mouse.x = e.clientX - rectR.left;
+                        this.mouse.y = e.clientY - rectR.top;
+                    }
+                    this.crosshair.x = this.mouse.x;
+                    this.crosshair.y = this.mouse.y;
+                    this.updateMagnifier(e);
+                };
+
+                window.addEventListener('mousemove', handleMove);
+                this.canvasL.addEventListener('mousedown', () => this.click(this.mouse.x, this.mouse.y));
+                this.canvasR.addEventListener('mousedown', () => this.click(this.mouse.x, this.mouse.y));
+
+                window.addEventListener('keydown', (e) => {
+                    if (this.paused) return;
+                    const step = 10;
+                    if (e.key === 'ArrowLeft') this.crosshair.x = Math.max(0, this.crosshair.x - step);
+                    if (e.key === 'ArrowRight') this.crosshair.x = Math.min(CONFIG.width, this.crosshair.x + step);
+                    if (e.key === 'ArrowUp') this.crosshair.y = Math.max(0, this.crosshair.y - step);
+                    if (e.key === 'ArrowDown') this.crosshair.y = Math.min(CONFIG.height, this.crosshair.y + step);
+                    if (e.key === 'Enter' || e.key === ' ') this.click(this.crosshair.x, this.crosshair.y);
+                    if (e.key === 'h' || e.key === 'H') this.giveHint();
+                    if (e.key === 'm' || e.key === 'M') this.toggleMagnifier();
+                    if (e.key === 'p' || e.key === 'P') this.togglePause();
+                    if (e.key >= '1' && e.key <= '4') { this.sceneIdx = parseInt(e.key) - 1; this.start(); }
+                });
+            }
+
+            updateMagnifier(e) {
+                const mag = document.getElementById('magnifier');
+                if (!this.magActive || (!this.mouse.overL && !this.mouse.overR)) {
+                    mag.style.display = 'none';
+                    return;
+                }
+                mag.style.display = 'block';
+                mag.style.left = `${e.clientX - 75}px`;
+                mag.style.top = `${e.clientY - 75}px`;
+
+                const sourceCanvas = this.mouse.overL ? this.canvasL : this.canvasR;
+                this.magCtx.clearRect(0,0,150,150);
+                this.magCtx.drawImage(
+                    sourceCanvas,
+                    this.mouse.x - 75/CONFIG.magnifyPower, this.mouse.y - 75/CONFIG.magnifyPower,
+                    150/CONFIG.magnifyPower, 150/CONFIG.magnifyPower,
+                    0, 0, 150, 150
+                );
+            }
+
+            toggleMagnifier() {
+                this.magActive = !this.magActive;
+            }
+
+            togglePause() {
+                this.paused = !this.paused;
+                if (this.paused) this.showScreen('pause');
+                else this.showScreen('none');
+            }
+
+            start() {
+                this.found.clear();
+                this.diffs = this.generateDiffs();
+                this.startTime = Date.now();
+                this.showScreen('none');
+                this.updateHUD();
+                if (!this.shot) this.loop();
+            }
+
+            generateDiffs() {
+                const diffs = [];
+                const items = [0,1,2,3,4,5,6,7,8,9];
+                const types = ['missing', 'recolored', 'moved', 'resized'];
+                
+                // Deterministic diffs based on sceneIdx and seed
+                const sceneRng = new SeededRandom(this.seed + this.sceneIdx);
+                
+                const positions = [
+                    {x:100,y:480}, {x:350,y:520}, {x:50,y:100}, {x:400,y:150}, {x:200,y:400},
+                    {x:50,y:450}, {x:450,y:450}, {x:150,y:200}, {x:450,y:50}, {x:300,y:80}
+                ];
+                
+                // Different scenes have slightly different item positions, but we use a generic mapping
+                for(let i=0; i<CONFIG.diffPerScene; i++) {
+                    const id = i;
+                    const type = types[Math.floor(sceneRng.next() * types.length)];
+                    diffs.push({
+                        id,
+                        type,
+                        x: positions[id].x,
+                        y: positions[id].y,
+                        newColor: sceneRng.choice(['#f43f5e', '#8b5cf6', '#06b6d4', '#f59e0b']),
+                        dx: sceneRng.range(-30, 30),
+                        dy: sceneRng.range(-30, 30),
+                        scale: sceneRng.range(0.5, 1.5)
+                    });
+                }
+                return diffs;
+            }
+
+            click(x, y) {
+                if (this.paused) return;
+                let hit = -1;
+                this.diffs.forEach((d, idx) => {
+                    if (this.found.has(d.id)) return;
+                    if (Utils.dist(x, y, d.x, d.y) < CONFIG.hitRadius) hit = d.id;
+                });
+
+                if (hit !== -1) {
+                    this.found.add(hit);
+                    this.score += 100 * (1 + this.streak * 0.1);
+                    this.streak++;
+                    playSound(660, 'sine', 0.1);
+                    setTimeout(() => playSound(880, 'sine', 0.1), 50);
+                    if (this.found.size === CONFIG.diffPerScene) this.winScene();
+                } else {
+                    this.score = Math.max(0, this.score - 50);
+                    this.streak = 0;
+                    this.flashWrong();
+                    playSound(110, 'square', 0.2);
+                }
+                this.updateHUD();
+            }
+
+            flashWrong() {
+                const flash = document.getElementById('flash');
+                flash.style.display = 'block';
+                document.getElementById('game-container').classList.add('shake');
+                setTimeout(() => {
+                    flash.style.display = 'none';
+                    document.getElementById('game-container').classList.remove('shake');
+                }, 300);
+            }
+
+            giveHint() {
+                if (Date.now() - this.lastHintTime < 5000) return;
+                const unfound = this.diffs.filter(d => !this.found.has(d.id));
+                if (unfound.length === 0) return;
+                const hint = unfound[0];
+                this.hintCircle = { x: hint.x, y: hint.y, r: 50, life: 100 };
+                this.lastHintTime = Date.now();
+                this.score = Math.max(0, this.score - 200);
+                this.updateHUD();
+            }
+
+            winScene() {
+                this.elapsed = Math.floor((Date.now() - this.startTime) / 1000);
+                if (this.sceneIdx < SCENES.length - 1) {
+                    document.getElementById('win-stats').innerText = `Score: ${Math.floor(this.score)} | Time: ${this.formatTime(this.elapsed)}`;
+                    this.showScreen('win');
+                } else {
+                    document.getElementById('total-stats').innerText = `Total Score: ${Math.floor(this.score)} | Time: ${this.formatTime(this.elapsed)}`;
+                    this.showScreen('finish');
+                }
+            }
+
+            nextScene() {
+                this.sceneIdx++;
+                this.start();
+            }
+
+            updateHUD() {
+                document.getElementById('scene-name').innerText = SCENES[this.sceneIdx].name;
+                document.getElementById('diff-counter').innerText = `${this.found.size} / ${CONFIG.diffPerScene}`;
+                document.getElementById('score').innerText = Math.floor(this.score);
+                document.getElementById('streak').innerText = `${this.streak}x`;
+            }
+
+            formatTime(s) {
+                const mins = Math.floor(s / 60);
+                const secs = s % 60;
+                return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+            }
+
+            showScreen(name) {
+                document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+                if (name !== 'none') {
+                    document.getElementById(`screen-${name}`).classList.add('active');
+                }
+            }
+
+            render() {
+                const scene = SCENES[this.sceneIdx];
+                this.ctxL.clearRect(0,0,CONFIG.width,CONFIG.height);
+                this.ctxR.clearRect(0,0,CONFIG.width,CONFIG.height);
+                
+                scene.render(this.ctxL, this.rng, false, this.diffs, this.found);
+                scene.render(this.ctxR, this.rng, true, this.diffs, this.found);
+                
+                // Draw found markers
+                this.found.forEach(id => {
+                    const d = this.diffs.find(df => df.id === id);
+                    this.drawMarker(this.ctxL, d.x, d.y);
+                    this.drawMarker(this.ctxR, d.x, d.y);
+                });
+
+                // Draw hint
+                if (this.hintCircle && this.hintCircle.life > 0) {
+                    this.ctxL.strokeStyle = `rgba(245, 158, 11, ${this.hintCircle.life / 100})`;
+                    this.ctxL.lineWidth = 3;
+                    this.ctxL.beginPath();
+                    this.ctxL.arc(this.hintCircle.x, this.hintCircle.y, this.hintCircle.r, 0, Math.PI*2);
+                    this.ctxL.stroke();
+                    this.ctxR.strokeStyle = `rgba(245, 158, 11, ${this.hintCircle.life / 100})`;
+                    this.ctxR.lineWidth = 3;
+                    this.ctxR.beginPath();
+                    this.ctxR.arc(this.hintCircle.x, this.hintCircle.y, this.hintCircle.r, 0, Math.PI*2);
+                    this.ctxR.stroke();
+                    this.hintCircle.life--;
+                }
+
+                // Draw crosshair if using keyboard
+                if (!this.mouse.overL && !this.mouse.overR) {
+                    this.ctxL.strokeStyle = 'rgba(255,255,255,0.5)';
+                    this.ctxL.beginPath();
+                    this.ctxL.moveTo(this.crosshair.x - 10, this.crosshair.y);
+                    this.ctxL.lineTo(this.crosshair.x + 10, this.crosshair.y);
+                    this.ctxL.moveTo(this.crosshair.x, this.crosshair.y - 10);
+                    this.ctxL.lineTo(this.crosshair.x, this.crosshair.y + 10);
+                    this.ctxL.stroke();
+                }
+            }
+
+            drawMarker(ctx, x, y) {
+                ctx.strokeStyle = varColor('--accent');
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(x, y, 20, 0, Math.PI*2);
+                ctx.stroke();
+            }
+
+            loop() {
+                if (this.paused) return;
+                this.render();
+                const now = Date.now();
+                const currentElapsed = Math.floor((now - this.startTime) / 1000);
+                document.getElementById('timer').innerText = this.formatTime(currentElapsed);
+                requestAnimationFrame(() => this.loop());
+            }
+        }
+
+        function varColor(name) {
+            return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        }
+
+        const game = new Game();
+    </script>
+</body>
+</html>
